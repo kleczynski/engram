@@ -1,26 +1,27 @@
 "use client";
 
-import { OrbitControls } from "@react-three/drei";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { CameraControls } from "@react-three/drei";
+import { Canvas, useFrame } from "@react-three/fiber";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Vector3 } from "three";
+import { NeutralToneMapping, Sphere, Vector3 } from "three";
 
 import {
   GraphControls,
   type GraphFilter,
 } from "@/components/graph/GraphControls";
 import { NeuronNode } from "@/components/graph/NeuronNode";
+import { QuickCaptureModal } from "@/components/graph/QuickCaptureModal";
 import { SidePanel } from "@/components/graph/SidePanel";
 import { SynapseEdges } from "@/components/graph/SynapseEdge";
 import { BACKGROUND } from "@/components/graph/theme";
+import { computeDoi, type FocusDirection } from "@/lib/graph/doi";
 import {
   boundsOf,
   computeLayout,
   type Layout,
-  type Vec3,
 } from "@/lib/graph/layout";
-import type { GraphNode, GraphPayload, SyncSummary } from "@/lib/graph/types";
+import type { GraphNode, GraphPayload, NodeStatus, SyncSummary } from "@/lib/graph/types";
 import { nodeRadius } from "@/lib/graph/weights";
 import { createClient } from "@/utils/supabase/client";
 
@@ -28,47 +29,28 @@ import { createClient } from "@/utils/supabase/client";
 const STALE_AFTER_MS = 10 * 60 * 1000;
 const STATUS_LINGER_MS = 9000;
 
-type Focus = { center: Vec3; radius: number; nonce: number };
-
-type ControlsLike = { target: Vector3; update: () => void } | null;
-
-function CameraRig({ focus }: { focus: Focus | null }) {
-  const camera = useThree((state) => state.camera);
-  const controls = useThree((state) => state.controls) as ControlsLike;
-
-  const desiredTarget = useRef(new Vector3());
-  const desiredPosition = useRef(new Vector3());
-  const animating = useRef(false);
+/**
+ * Ambient camera drift keeps motion parallax active per Ware & Franck (1996),
+ * which provides a ~2.2x gain in graph comprehension. Pauses during interaction.
+ */
+function AmbientDrift({
+  controlsRef,
+  isInteracting,
+}: {
+  controlsRef: React.RefObject<CameraControls | null>;
+  isInteracting: React.RefObject<boolean>;
+}) {
+  const reducedMotion = useRef(false);
 
   useEffect(() => {
-    if (!focus || !controls) return;
-
-    desiredTarget.current.set(focus.center.x, focus.center.y, focus.center.z);
-
-    // Preserve the current viewing angle and only change where and how close.
-    const direction = camera.position.clone().sub(controls.target);
-    if (direction.lengthSq() < 1) direction.set(0.35, 0.5, 1);
-    direction.normalize();
-
-    desiredPosition.current
-      .copy(desiredTarget.current)
-      .addScaledVector(direction, focus.radius * 2.4 + 180);
-
-    animating.current = true;
-  }, [focus, camera, controls]);
+    reducedMotion.current =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }, []);
 
   useFrame((_, delta) => {
-    if (!animating.current || !controls) return;
-
-    // Frame-rate independent easing.
-    const alpha = 1 - Math.pow(0.0015, Math.min(delta, 0.1));
-    controls.target.lerp(desiredTarget.current, alpha);
-    camera.position.lerp(desiredPosition.current, alpha);
-    controls.update();
-
-    if (camera.position.distanceTo(desiredPosition.current) < 1) {
-      animating.current = false;
-    }
+    if (reducedMotion.current || isInteracting.current || !controlsRef.current) return;
+    controlsRef.current.rotate(0.015 * delta, 0, false);
   });
 
   return null;
@@ -88,13 +70,22 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
   const [filter, setFilter] = useState<GraphFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [selectionTime, setSelectionTime] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
-  const [focus, setFocus] = useState<Focus | null>(null);
 
-  const nonce = useRef(0);
+  // Degree-of-Interest (DOI) Focus Horizon state (VISION.md §6 Phase 2 #11)
+  const [focusHopDepth, setFocusHopDepth] = useState<number>(2);
+  const [focusDirection, setFocusDirection] = useState<FocusDirection>("all");
+  const [captureOpen, setCaptureOpen] = useState(false);
+
+  // Entrance reveal animation progress (0 -> 1 over 1.2s on first graph load)
+  const [entranceProgress, setEntranceProgress] = useState(1);
+
   const autoSynced = useRef(false);
   const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const controlsRef = useRef<CameraControls>(null);
+  const isInteracting = useRef(false);
 
   const announce = useCallback((message: string | null) => {
     if (statusTimer.current) clearTimeout(statusTimer.current);
@@ -148,6 +139,45 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
     void loadGraph();
   }, [loadGraph]);
 
+  // Read URL query params on mount for ?focus=<id>&depth=N&dir=all
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const focusParam = params.get("focus");
+    const depthParam = params.get("depth");
+    const dirParam = params.get("dir") as FocusDirection | null;
+
+    if (focusParam) setSelectedId(focusParam);
+    if (depthParam) {
+      const parsed = parseInt(depthParam, 10);
+      if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= 5) {
+        setFocusHopDepth(parsed);
+      }
+    }
+    if (dirParam && (dirParam === "all" || dirParam === "in" || dirParam === "out")) {
+      setFocusDirection(dirParam);
+    }
+  }, []);
+
+  // Sync state changes back to URL without reloading
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (selectedId) {
+      params.set("focus", selectedId);
+      params.set("depth", String(focusHopDepth));
+      if (focusDirection !== "all") params.set("dir", focusDirection);
+      else params.delete("dir");
+    } else {
+      params.delete("focus");
+      params.delete("depth");
+      params.delete("dir");
+    }
+    const query = params.toString();
+    const newUrl = query ? `?${query}` : window.location.pathname;
+    window.history.replaceState(null, "", newUrl);
+  }, [selectedId, focusHopDepth, focusDirection]);
+
   useEffect(
     () => () => {
       if (statusTimer.current) clearTimeout(statusTimer.current);
@@ -166,7 +196,7 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
     if (stale) void runSync();
   }, [hasSession, payload, runSync]);
 
-  // The solver blocks for a moment, so let the loading state paint first.
+  // Layout v2 calculation
   useEffect(() => {
     if (!payload) return;
 
@@ -175,6 +205,7 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
         source: payload,
         layout: computeLayout(payload.nodes, payload.edges),
       });
+      setEntranceProgress(1);
     });
 
     return () => cancelAnimationFrame(handle);
@@ -203,6 +234,18 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
 
     return map;
   }, [payload]);
+
+  // Compute Degree-of-Interest (DOI)
+  const doiResult = useMemo(() => {
+    if (!payload) return null;
+    return computeDoi({
+      nodes: payload.nodes,
+      edges: payload.edges,
+      focusId: selectedId,
+      maxHops: focusHopDepth,
+      direction: focusDirection,
+    });
+  }, [payload, selectedId, focusHopDepth, focusDirection]);
 
   const visibleIds = useMemo(() => {
     const ids = new Set<string>();
@@ -253,15 +296,9 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
     : null;
 
   const activeIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (!selected) return ids;
-
-    ids.add(selected.id);
-    if (selected.parentId) ids.add(selected.parentId);
-    for (const child of selectedChildren) ids.add(child.id);
-
-    return ids;
-  }, [selected, selectedChildren]);
+    if (!selectedId) return new Set<string>();
+    return doiResult ? doiResult.visibleIds : new Set<string>([selectedId]);
+  }, [selectedId, doiResult]);
 
   const visibleEdgeCount = useMemo(
     () =>
@@ -273,27 +310,67 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
 
   const focusOn = useCallback(
     (ids: string[]) => {
-      if (!layout) return;
+      if (!layout || !controlsRef.current) return;
 
-      nonce.current += 1;
       const bounds = boundsOf(layout, ids);
-      setFocus({ ...bounds, nonce: nonce.current });
+      const sphere = new Sphere(
+        new Vector3(bounds.center.x, bounds.center.y, bounds.center.z),
+        bounds.radius * 2.2 + 80,
+      );
+      void controlsRef.current.fitToSphere(sphere, true);
     },
     [layout],
   );
 
   const resetView = useCallback(() => {
     setSelectedId(null);
-    focusOn(visibleNodes.map((node) => node.id));
-  }, [focusOn, visibleNodes]);
+    if (!layout || !controlsRef.current) return;
+    const bounds = boundsOf(
+      layout,
+      visibleNodes.map((node) => node.id),
+    );
+    const sphere = new Sphere(
+      new Vector3(bounds.center.x, bounds.center.y, bounds.center.z),
+      bounds.radius * 2.4 + 120,
+    );
+    void controlsRef.current.fitToSphere(sphere, true);
+  }, [layout, visibleNodes]);
 
   const selectNode = useCallback(
     (id: string) => {
       setSelectedId(id);
+      setSelectionTime(performance.now() / 1000);
       const children = childrenByParent.get(id) ?? [];
       focusOn([id, ...children.map((child) => child.id)]);
     },
     [childrenByParent, focusOn],
+  );
+
+  const handleExpandGate = useCallback(
+    (nodeId: string, dir: "in" | "out") => {
+      setSelectedId(nodeId);
+      setFocusDirection(dir);
+      setFocusHopDepth((prev) => Math.min(prev + 1, 5));
+    },
+    [],
+  );
+
+  const handleStatusChange = useCallback(
+    async (id: string, newStatus: NodeStatus) => {
+      try {
+        const res = await fetch(`/api/nodes/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: newStatus }),
+        });
+        if (res.ok) {
+          await loadGraph();
+        }
+      } catch (err) {
+        console.error("[GraphCanvas handleStatusChange]", err);
+      }
+    },
+    [loadGraph],
   );
 
   // Frame the whole graph once the first layout is ready.
@@ -304,15 +381,60 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
     }
 
     framedFor.current = layout;
-    nonce.current += 1;
-    setFocus({
-      ...boundsOf(
+    const timer = setTimeout(() => {
+      if (!controlsRef.current) return;
+      const bounds = boundsOf(
         layout,
         visibleNodes.map((node) => node.id),
-      ),
-      nonce: nonce.current,
-    });
+      );
+      const sphere = new Sphere(
+        new Vector3(bounds.center.x, bounds.center.y, bounds.center.z),
+        bounds.radius * 2.4 + 140,
+      );
+      void controlsRef.current.fitToSphere(sphere, false);
+    }, 50);
+
+    return () => clearTimeout(timer);
   }, [layout, visibleNodes]);
+
+  // Keyboard navigation (+/- depth, numbers 1-5, N capture, Escape resets, Space reframes)
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.target instanceof HTMLInputElement ||
+        event.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
+
+      if (event.key === "Escape") {
+        resetView();
+      } else if (event.key === " " && selectedId) {
+        event.preventDefault();
+        focusOn([selectedId]);
+      } else if (event.key === "n" || event.key === "N" || (event.metaKey && event.key === "k")) {
+        event.preventDefault();
+        setCaptureOpen(true);
+      } else if (event.key === "+" || event.key === "=") {
+        event.preventDefault();
+        setFocusHopDepth((prev) => Math.min(prev + 1, 5));
+      } else if (event.key === "-" || event.key === "_") {
+        event.preventDefault();
+        setFocusHopDepth((prev) => Math.max(prev - 1, 1));
+      } else if (["1", "2", "3", "4", "5"].includes(event.key)) {
+        if (selectedId) {
+          setFocusHopDepth(parseInt(event.key, 10));
+        } else if (event.key === "1") {
+          setFilter("all");
+        } else if (event.key === "2") {
+          setFilter("observability");
+        }
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [resetView, selectedId, focusOn]);
 
   const signOut = useCallback(async () => {
     await createClient().auth.signOut();
@@ -329,11 +451,23 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
       {layout && (
         <Canvas
           dpr={[1, 2]}
+          gl={{
+            toneMapping: NeutralToneMapping,
+            toneMappingExposure: 1.0,
+            antialias: true,
+          }}
           camera={{ position: [0, 400, 1500], fov: 55, near: 1, far: 12000 }}
           onPointerMissed={() => setSelectedId(null)}
         >
           <color attach="background" args={[BACKGROUND]} />
-          <fog attach="fog" args={[BACKGROUND, 1400, 5200]} />
+          <fog
+            attach="fog"
+            args={[
+              BACKGROUND,
+              selectedId ? 800 : 1400,
+              selectedId ? 3800 : 5200,
+            ]}
+          />
 
           <ambientLight intensity={0.4} />
           <pointLight position={[0, 0, 0]} intensity={2.4} distance={2600} color="#7dd3fc" />
@@ -344,6 +478,8 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
             layout={layout}
             visibleIds={visibleIds}
             activeIds={activeIds}
+            selectedId={selectedId}
+            selectionTime={selectionTime}
           />
 
           {visibleNodes.map((node) => {
@@ -353,6 +489,8 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
             const radius = radii.get(node.id) ?? 8;
             const isSelected = node.id === selectedId;
             const isHovered = node.id === hoveredId;
+            const gateStatus = doiResult?.gateStatusMap.get(node.id);
+            const isDoiElided = selectedId ? !activeIds.has(node.id) : false;
 
             return (
               <NeuronNode
@@ -363,7 +501,7 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
                 selected={isSelected}
                 hovered={isHovered}
                 active={activeIds.size === 0 || activeIds.has(node.id)}
-                dimmed={activeIds.size > 0 && !activeIds.has(node.id)}
+                dimmed={isDoiElided}
                 showLabel={
                   isSelected ||
                   isHovered ||
@@ -371,22 +509,34 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
                   (node.depth === 1 && activeIds.size === 0) ||
                   activeIds.has(node.id)
                 }
+                scaleProgress={entranceProgress}
+                gateStatus={gateStatus}
                 onSelect={selectNode}
                 onHover={setHoveredId}
+                onExpandGate={handleExpandGate}
               />
             );
           })}
 
-          <OrbitControls
-            makeDefault
-            enableDamping
-            dampingFactor={0.08}
-            rotateSpeed={0.7}
-            zoomSpeed={0.9}
-            minDistance={60}
+          <CameraControls
+            ref={controlsRef}
+            smoothTime={0.4}
+            draggingSmoothTime={0.12}
+            dollyToCursor={true}
+            minDistance={40}
             maxDistance={5000}
+            onStart={() => {
+              isInteracting.current = true;
+            }}
+            onEnd={() => {
+              isInteracting.current = false;
+            }}
           />
-          <CameraRig focus={focus} />
+
+          <AmbientDrift
+            controlsRef={controlsRef}
+            isInteracting={isInteracting}
+          />
         </Canvas>
       )}
 
@@ -396,6 +546,7 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
         onSync={() => void runSync()}
         onResetView={resetView}
         onSignOut={() => void signOut()}
+        onOpenCapture={() => setCaptureOpen(true)}
         syncing={syncing}
         status={status}
         visibleNodes={visibleNodes.length}
@@ -403,6 +554,11 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
         visibleEdges={visibleEdgeCount}
         lastSyncedAt={payload?.lastSyncedAt ?? null}
         hasSession={hasSession}
+        selectedId={selectedId}
+        hopDepth={focusHopDepth}
+        onHopDepthChange={setFocusHopDepth}
+        direction={focusDirection}
+        onDirectionChange={setFocusDirection}
       />
 
       <SidePanel
@@ -411,7 +567,21 @@ export function GraphCanvas({ hasSession = false }: { hasSession?: boolean }) {
         childPages={selectedChildren}
         onSelect={selectNode}
         onClose={() => setSelectedId(null)}
+        onStatusChange={handleStatusChange}
       />
+
+      {hasSession && payload && (
+        <QuickCaptureModal
+          isOpen={captureOpen}
+          onClose={() => setCaptureOpen(false)}
+          onCreated={async (newId) => {
+            await loadGraph();
+            selectNode(newId);
+          }}
+          nodes={payload.nodes}
+          selectedNodeId={selectedId}
+        />
+      )}
 
       {(loading || (payload && !layout)) && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">

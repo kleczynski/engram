@@ -1,9 +1,25 @@
 export type EdgeType = "hierarchy" | "relation" | "ai_suggested" | "ai_approved";
 
+export type NodeKind =
+  | "notion_page"
+  | "note"
+  | "reference"
+  | "question"
+  | "investigation";
+
+export type NodeSource = "notion" | "engram" | "agent";
+
+export type NodeStatus = "open" | "answered" | "active" | "closed" | null;
+
 export type GraphNode = {
   id: string;
   notionId: string;
   title: string;
+  kind: NodeKind;
+  source: NodeSource;
+  body: string | null;
+  excerpt?: string | null;
+  status: NodeStatus;
   depth: number;
   parentId: string | null;
   notionUrl: string | null;

@@ -4,29 +4,69 @@ export const NODE_COLOR = {
   root: "#fbbf24",
   observability: "#22d3ee",
   page: "#8b7cf6",
-  selected: "#f1f5f9",
+  selected: "#f8fafc",
+  halo: "#0a0a0f",
+  questionOpen: "#f59e0b",
+  questionAnswered: "#10b981",
+  investigationActive: "#38bdf8",
+  investigationClosed: "#64748b",
+  nativeNote: "#34d399",
+  reference: "#06b6d4",
+} as const;
+
+export const GATE_COLOR = {
+  hollow: "#1e293b",
+  solid: "#64748b",
+  elided: "#38bdf8",
 } as const;
 
 /**
- * 7 distinct categorical hues + 1 neutral for "other" (Healey 1996, VISUALIZATION.md §5.3).
- * Hue carries category only, never magnitude.
+ * 7 distinct categorical hues + 1 neutral for "other" designed in OKLCH space
+ * (L=0.74, C=0.14, GRAPH_CRAFT.md §9 / Colorgorical).
+ * Guarantees min dE >= 0.104 under all dichromat conditions (deuteranopia safe)
+ * and keeps lightness uniform so hue carries category only, never magnitude.
  */
 export const COMMUNITY_COLORS = [
-  "#a78bfa", // 0: violet
-  "#34d399", // 1: emerald
-  "#f472b6", // 2: pink
-  "#60a5fa", // 3: blue
-  "#fb923c", // 4: orange
-  "#2dd4bf", // 5: teal
-  "#c084fc", // 6: purple
-  "#94a3b8", // 7: neutral / other
+  "#bb86fc", // 0: Amethyst (305°)
+  "#5c9cff", // 1: Cobalt (250°)
+  "#00adb5", // 2: Turquoise (195°)
+  "#62b56e", // 3: Sage Green (135°)
+  "#d49a00", // 4: Amber Gold (75°)
+  "#f07b65", // 5: Coral Orange (30°)
+  "#ea69a2", // 6: Magenta Rose (355°)
+  "#94a3b8", // 7: Neutral Gray (250°, low chroma)
 ] as const;
 
 export function nodeColor(
-  node: { depth: number; observability?: boolean; community?: number },
+  node: {
+    depth: number;
+    observability?: boolean;
+    community?: number;
+    kind?: string;
+    status?: string | null;
+  },
   selected = false,
 ): string {
   if (selected) return NODE_COLOR.selected;
+
+  // Question nodes: loudest element in scene (VISION.md §2 #15)
+  if (node.kind === "question") {
+    return node.status === "answered"
+      ? NODE_COLOR.questionAnswered
+      : NODE_COLOR.questionOpen;
+  }
+
+  // Investigation nodes
+  if (node.kind === "investigation") {
+    return node.status === "closed"
+      ? NODE_COLOR.investigationClosed
+      : NODE_COLOR.investigationActive;
+  }
+
+  // Native notes and references
+  if (node.kind === "note") return NODE_COLOR.nativeNote;
+  if (node.kind === "reference") return NODE_COLOR.reference;
+
   if (node.depth === 0) return NODE_COLOR.root;
   if (node.observability) return NODE_COLOR.observability;
   if (typeof node.community === "number" && node.community >= 0) {
@@ -37,10 +77,11 @@ export function nodeColor(
 }
 
 export const EDGE_COLOR = {
-  hierarchy: [0.31, 0.27, 0.62] as const,
-  relation: [0.13, 0.55, 0.62] as const,
-  active: [0.75, 0.9, 1] as const,
-  ai: [0.85, 0.45, 0.9] as const,
+  hierarchy: [0.35, 0.3, 0.7] as const,
+  relation: [0.12, 0.6, 0.7] as const,
+  active: [0.85, 0.95, 1.0] as const,
+  ai: [0.9, 0.45, 0.95] as const,
+  pulse: [1.0, 0.95, 0.8] as const,
 };
 
 /** Stable per-node phase so pulses look organic instead of synchronized. */

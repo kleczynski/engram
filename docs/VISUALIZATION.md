@@ -2,9 +2,11 @@
 
 Research session Aug 2026. Verified against the code at `lib/graph/*`, `components/graph/*`, `app/api/graph/route.ts`, and against `three@0.185.1` / `@react-three/fiber@9.7.0` / `@react-three/drei@10.7.8` as installed.
 
-**Handoff for agents:** read `AGENTS.md` first. This doc is visualization-specific depth. If you only need the decision, read §1 and §2 and stop — §3–§6 are the supporting evidence and exist so nobody relitigates a rejected option.
+**Handoff for agents:** read `AGENTS.md` and `docs/VISION.md` first. This doc is visualization-specific depth (correctness, scale, and algorithm architecture). For visual feel, tone mapping, bloom, camera choreography, and layout quality, see the companion doc **`docs/GRAPH_CRAFT.md`**. If you only need the decision, read §1 and §2 and stop — §3–§6 are the supporting evidence and exist so nobody relitigates a rejected option.
 
-**Scope note:** this is a research + roadmap document. Nothing here is implemented. Do not start an item unless asked.
+**Status update (Aug 2026):** Phase 0+1 items (Multi-channel encoding: Louvain community hue, recency emissive/pulse, sqrt radius rebalance, halo scale fix, depth persistence) are **shipped in `7b924b6`**. Do not re-implement them.
+
+**Scope note:** this is a research + roadmap document. Do not start an unimplemented item unless asked.
 
 ---
 
@@ -31,7 +33,7 @@ Ranked by (impact on meaning/connection/scale) ÷ (cost). **Do not reorder witho
 
 | # | Improvement | Solves | Feasibility | Effort | Prerequisite |
 | --- | --- | --- | --- | --- | --- |
-| 1 | **Multi-channel node encoding** | Meaning | Works now | Small | none |
+| 1 | **Multi-channel node encoding** | Meaning | ✅ **Shipped** (`7b924b6`) | Small | none |
 | 2 | **Degree-stepped focus+context** | Connection, scale, interaction | Works now | Small | none |
 | 3 | **Layout off main thread + Barnes-Hut** | Scale | Works now | Medium | none |
 | 4 | **Instanced rendering + single animation loop** | Scale, meaning | Works now | Medium | solve InstancedMesh picking first |
@@ -128,9 +130,9 @@ These are facts about the current code, not opinions. They also belong in `AGENT
 1. **`excerpt` is never persisted.** Computed at `lib/notion/crawl.ts:13` (`EXCERPT_LIMIT = 2000`), fed into `contentHash` at `lib/notion/sync.ts:63`, then discarded. There is no `excerpt`/`content` column on `pages`. **Week 2 embeddings are blocked** — without it, embedding requires a full re-crawl (~93 s / 222 requests).
 2. **No edge weight.** `edges` has `id, source_page_id, target_page_id, edge_type, created_at` only (`001_initial_schema.sql:21-28`). `link_suggestions.confidence` is the only relatedness number anywhere in the schema. Edge strength cannot be encoded today.
 3. **`/api/graph` still 401s** (`app/api/graph/route.ts:21-23`) despite `middleware.ts` treating it as public. RLS is also `for select to authenticated`, so hub-plan step 5 needs **both** a route change and a policy change — removing the route guard alone gives anon nothing.
-4. **Halo scale is dead.** `NeuronNode.tsx:72` runs `halo.current.scale.setScalar(1 + pulse * 0.28)` every frame, clobbering the JSX `scale={radius * 2.4}` at line 100. After frame 1 every halo is ~1 world unit regardless of node radius. The most visible importance channel in the scene is currently disabled.
+4. **Halo scale is dead.** *(✅ Fixed in `7b924b6`)* — `NeuronNode.tsx:78` now properly scales with `radius * 2.4 * (1 + pulse * 0.28)`.
 
-Minor: `depth` is recomputed per request in the API route *and* again for shell assignment; `created_at` and `sync_log` are never read; `rootId` is derived from the first parentless node in title order (arbitrary with multiple roots) and consumed by nothing.
+Minor: `depth` is now persisted on `pages` and returned directly *(✅ Fixed in `7b924b6`)*; `created_at` and `sync_log` are never read; `rootId` is derived from the first parentless node in title order (arbitrary with multiple roots) and consumed by nothing.
 
 ### 3.2 What exists
 

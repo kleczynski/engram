@@ -1,3 +1,4 @@
+import { embedPageChunks } from "@/lib/embeddings/embed";
 import type { SyncSummary } from "@/lib/graph/types";
 import {
   calculateDepths,
@@ -5,7 +6,7 @@ import {
   hubScore,
 } from "@/lib/graph/weights";
 import { getRootPageIds, getSkipRootTitles } from "@/lib/notion/client";
-import { crawlSubtrees } from "@/lib/notion/crawl";
+import { type CachedPageInfo, crawlSubtrees } from "@/lib/notion/crawl";
 import { contentHash, relationHash } from "@/lib/notion/hash";
 import type { TablesInsert } from "@/utils/supabase/database.types";
 import { createAdminClient } from "@/utils/supabase/server";
@@ -33,15 +34,10 @@ export async function syncNotionSubtree(
   const supabase = createAdminClient();
   const rootPageIds = options.rootPageIds ?? getRootPageIds();
 
-  const crawl = await crawlSubtrees(rootPageIds, {
-    deadline: options.deadline,
-    skipRootTitles: getSkipRootTitles(),
-  });
-  const warnings = [...crawl.warnings];
-
+  // Read existing pages for fast incremental cache & diffing
   const { data: existingRows, error: existingError } = await supabase
     .from("pages")
-    .select("id, notion_id, content_hash, relation_hash");
+    .select("id, notion_id, content_hash, relation_hash, last_edited_time, excerpt");
 
   if (existingError) {
     throw new Error(`Could not read existing pages: ${existingError.message}`);
@@ -50,6 +46,22 @@ export async function syncNotionSubtree(
   const existing = new Map(
     (existingRows ?? []).map((row) => [row.notion_id, row] as const),
   );
+
+  const cachedPages = new Map<string, CachedPageInfo>();
+  for (const row of existingRows ?? []) {
+    cachedPages.set(row.notion_id, {
+      lastEditedTime: row.last_edited_time,
+      excerpt: row.excerpt,
+      contentHash: row.content_hash,
+    });
+  }
+
+  const crawl = await crawlSubtrees(rootPageIds, {
+    deadline: options.deadline,
+    skipRootTitles: getSkipRootTitles(),
+    cachedPages,
+  });
+  const warnings = [...crawl.warnings];
 
   const descendants = descendantCounts(
     crawl.pages.map((page) => ({
@@ -69,6 +81,8 @@ export async function syncNotionSubtree(
   let pagesChanged = 0;
   let pagesUnchanged = 0;
 
+  const dirtyNotionIds = new Set<string>();
+
   const pageRows: TablesInsert<"pages">[] = crawl.pages.map((page) => {
     const content = contentHash({ title: page.title, excerpt: page.excerpt });
     const relations = relationHash(page.relationIds);
@@ -76,11 +90,13 @@ export async function syncNotionSubtree(
 
     if (!previous) {
       pagesAdded += 1;
+      dirtyNotionIds.add(page.notionId);
     } else if (
       previous.content_hash !== content ||
       previous.relation_hash !== relations
     ) {
       pagesChanged += 1;
+      dirtyNotionIds.add(page.notionId);
     } else {
       pagesUnchanged += 1;
     }
@@ -95,6 +111,7 @@ export async function syncNotionSubtree(
       lucid_url: page.lucidUrl,
       hub_score: hubScore(descendants.get(page.notionId) ?? 0),
       depth: depths.get(page.notionId) ?? 0,
+      excerpt: page.excerpt || null,
       last_edited_time: page.lastEditedTime,
       last_synced_at: syncedAt,
     };
@@ -120,6 +137,21 @@ export async function syncNotionSubtree(
   const idByNotionId = new Map(
     (idRows ?? []).map((row) => [row.notion_id, row.id] as const),
   );
+
+  // Generate chunks & 256-dim embeddings for dirty pages
+  for (const page of crawl.pages) {
+    if (!dirtyNotionIds.has(page.notionId)) continue;
+    const pageId = idByNotionId.get(page.notionId);
+    if (!pageId) continue;
+
+    try {
+      await embedPageChunks(pageId, page.title, page.excerpt);
+    } catch (err) {
+      warnings.push(
+        `Failed to embed chunks for page "${page.title}": ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
 
   const desiredEdges = new Map<string, TablesInsert<"edges">>();
 

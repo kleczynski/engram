@@ -1,4 +1,5 @@
 import type { GraphEdge, GraphNode } from "@/lib/graph/types";
+import { nodeRadius, resolveEffectiveDepths } from "@/lib/graph/weights";
 
 export type Vec3 = { x: number; y: number; z: number };
 export type Layout = Map<string, Vec3>;
@@ -6,21 +7,36 @@ export type Layout = Map<string, Vec3>;
 /** Radius of the first depth shell; deeper shells compress sub-linearly. */
 const SHELL_RADIUS = 210;
 const SHELL_FALLOFF = 0.78;
+const OBLATE_Y_FACTOR = 0.55;
+const OBLATE_Y_INV = 1 / OBLATE_Y_FACTOR;
+
 const ITERATIONS = 240;
 const REPULSION = 9000;
-const SPRING = 0.014;
-const SPRING_LENGTH = 140;
 const SHELL_PULL = 0.02;
 const DAMPING = 0.85;
 const MAX_STEP = 14;
-const MIN_DISTANCE = 12;
+
+// Spring parameters by edge type (GRAPH_CRAFT.md §7.3)
+const SPRING_CONFIG = {
+  hierarchy: { length: 110, stiffness: 0.02 },
+  relation: { length: 170, stiffness: 0.008 },
+  ai_suggested: { length: 220, stiffness: 0.003 },
+  ai_approved: { length: 170, stiffness: 0.008 },
+} as const;
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
+type TypedSpring = {
+  a: number;
+  b: number;
+  length: number;
+  stiffness: number;
+};
+
 /**
- * Places nodes on depth shells, then relaxes them with repulsion and edge
- * springs. Fully deterministic: the same graph always lays out the same way,
- * so re-fetching does not scramble the user's mental map.
+ * Places nodes on anisotropic depth shells (oblate disc), then relaxes them with
+ * radius-aware repulsion and typed edge springs. Fully deterministic: the same graph
+ * always lays out the same way, so re-fetching does not scramble the user's mental map.
  */
 export function computeLayout(nodes: GraphNode[], edges: GraphEdge[]): Layout {
   const layout: Layout = new Map();
@@ -36,17 +52,30 @@ export function computeLayout(nodes: GraphNode[], edges: GraphEdge[]): Layout {
   const vy = new Float64Array(count);
   const vz = new Float64Array(count);
   const shell = new Float64Array(count);
+  const radii = new Float64Array(count);
+
+  for (let i = 0; i < count; i += 1) {
+    radii[i] = nodeRadius({
+      edgeCount: nodes[i].edgeCount,
+      hubScore: nodes[i].hubScore,
+    });
+  }
+
+  // Compute effective depths respecting native entities & investigations
+  const effectiveDepths = resolveEffectiveDepths(nodes, edges);
 
   // Fibonacci sphere per depth band gives an even, seed-free spread.
   const seenAtDepth = new Map<number, number>();
   const totalAtDepth = new Map<number, number>();
   for (const node of nodes) {
-    totalAtDepth.set(node.depth, (totalAtDepth.get(node.depth) ?? 0) + 1);
+    const d = effectiveDepths.get(node.id) ?? node.depth;
+    totalAtDepth.set(d, (totalAtDepth.get(d) ?? 0) + 1);
   }
 
   nodes.forEach((node, i) => {
+    const d = effectiveDepths.get(node.id) ?? node.depth;
     const radius =
-      node.depth === 0 ? 0 : SHELL_RADIUS * Math.pow(node.depth, SHELL_FALLOFF);
+      d === 0 ? 0 : SHELL_RADIUS * Math.pow(d, SHELL_FALLOFF);
     shell[i] = radius;
 
     if (radius === 0) {
@@ -56,25 +85,33 @@ export function computeLayout(nodes: GraphNode[], edges: GraphEdge[]): Layout {
       return;
     }
 
-    const seen = seenAtDepth.get(node.depth) ?? 0;
-    seenAtDepth.set(node.depth, seen + 1);
+    const seen = seenAtDepth.get(d) ?? 0;
+    seenAtDepth.set(d, seen + 1);
 
-    const total = totalAtDepth.get(node.depth) ?? 1;
+    const total = totalAtDepth.get(d) ?? 1;
     const y = total === 1 ? 0 : 1 - (seen / (total - 1)) * 2;
     const ringRadius = Math.sqrt(Math.max(0, 1 - y * y));
     const theta = GOLDEN_ANGLE * seen;
 
     px[i] = Math.cos(theta) * ringRadius * radius;
-    py[i] = y * radius * 0.65;
+    py[i] = y * radius * OBLATE_Y_FACTOR;
     pz[i] = Math.sin(theta) * ringRadius * radius;
   });
 
-  const springs: [number, number][] = [];
+  const springs: TypedSpring[] = [];
   for (const edge of edges) {
     const source = index.get(edge.source);
     const target = index.get(edge.target);
     if (source !== undefined && target !== undefined && source !== target) {
-      springs.push([source, target]);
+      const config =
+        SPRING_CONFIG[edge.type as keyof typeof SPRING_CONFIG] ??
+        SPRING_CONFIG.hierarchy;
+      springs.push({
+        a: source,
+        b: target,
+        length: config.length,
+        stiffness: config.stiffness,
+      });
     }
   }
 
@@ -94,8 +131,12 @@ export function computeLayout(nodes: GraphNode[], edges: GraphEdge[]): Layout {
         let dz = pz[i] - pz[j];
         let distanceSq = dx * dx + dy * dy + dz * dz;
 
-        if (distanceSq < MIN_DISTANCE * MIN_DISTANCE) {
-          // Deterministic nudge so coincident nodes still separate.
+        // Radius-aware dynamic minimum clearance (GRAPH_CRAFT.md §7.2)
+        const minClearance = radii[i] + radii[j] + 8;
+        const minClearanceSq = minClearance * minClearance;
+
+        if (distanceSq < minClearanceSq) {
+          // Deterministic nudge so coincident nodes still separate cleanly.
           dx += ((i % 7) - 3) * 0.5;
           dy += ((j % 5) - 2) * 0.5;
           dz += ((i + j) % 9 - 4) * 0.5;
@@ -115,33 +156,34 @@ export function computeLayout(nodes: GraphNode[], edges: GraphEdge[]): Layout {
       vz[i] = (vz[i] + fz) * DAMPING;
     }
 
-    for (const [a, b] of springs) {
-      const dx = px[b] - px[a];
-      const dy = py[b] - py[a];
-      const dz = pz[b] - pz[a];
+    for (const spring of springs) {
+      const dx = px[spring.b] - px[spring.a];
+      const dy = py[spring.b] - py[spring.a];
+      const dz = pz[spring.b] - pz[spring.a];
       const distance = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-      const pull = (distance - SPRING_LENGTH) * SPRING;
+      const pull = (distance - spring.length) * spring.stiffness;
 
       const ux = (dx / distance) * pull;
       const uy = (dy / distance) * pull;
       const uz = (dz / distance) * pull;
 
-      vx[a] += ux;
-      vy[a] += uy;
-      vz[a] += uz;
-      vx[b] -= ux;
-      vy[b] -= uy;
-      vz[b] -= uz;
+      vx[spring.a] += ux;
+      vy[spring.a] += uy;
+      vz[spring.a] += uz;
+      vx[spring.b] -= ux;
+      vy[spring.b] -= uy;
+      vz[spring.b] -= uz;
     }
 
     for (let i = 0; i < count; i += 1) {
-      // Keep each node near its depth shell so the hierarchy reads radially.
+      // Anisotropic oblate shell constraint maintains flattened galaxy disc (GRAPH_CRAFT.md §7.1)
+      const scaledY = py[i] * OBLATE_Y_INV;
       const distance =
-        Math.sqrt(px[i] * px[i] + py[i] * py[i] + pz[i] * pz[i]) || 1;
+        Math.sqrt(px[i] * px[i] + scaledY * scaledY + pz[i] * pz[i]) || 1;
       const correction = (shell[i] - distance) * SHELL_PULL;
 
       vx[i] += (px[i] / distance) * correction;
-      vy[i] += (py[i] / distance) * correction;
+      vy[i] += (scaledY / distance) * correction * OBLATE_Y_FACTOR;
       vz[i] += (pz[i] / distance) * correction;
 
       const limit = MAX_STEP * cooling;

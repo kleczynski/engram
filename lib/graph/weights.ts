@@ -148,3 +148,57 @@ export function observabilityCluster(
 
   return cluster;
 }
+
+/**
+ * Resolves effective depth for layout positioning (VISION.md §2 #18):
+ * - Active investigations: depth 0 (center anchor alongside workspace root)
+ * - Notion pages: tree depth
+ * - Native notes/questions: 1 + min(depth of linked neighbours)
+ * - Unlinked native notes: depth 9 (far outer shell)
+ */
+export function resolveEffectiveDepths(
+  nodes: {
+    id: string;
+    parentId: string | null;
+    depth?: number;
+    kind?: string;
+    source?: string;
+    status?: string | null;
+  }[],
+  edges: { source: string; target: string }[] = [],
+): Map<string, number> {
+  const depths = new Map<string, number>();
+  const baseDepths = calculateDepths(
+    nodes.map((n) => ({ id: n.id, parentId: n.parentId })),
+  );
+
+  const neighborsOf = new Map<string, string[]>();
+  for (const edge of edges) {
+    if (!neighborsOf.has(edge.source)) neighborsOf.set(edge.source, []);
+    if (!neighborsOf.has(edge.target)) neighborsOf.set(edge.target, []);
+    neighborsOf.get(edge.source)!.push(edge.target);
+    neighborsOf.get(edge.target)!.push(edge.source);
+  }
+
+  for (const node of nodes) {
+    if (node.kind === "investigation" && node.status === "active") {
+      depths.set(node.id, 0);
+    } else if (!node.kind || node.kind === "notion_page" || node.source === "notion") {
+      depths.set(node.id, node.depth ?? baseDepths.get(node.id) ?? 0);
+    } else {
+      const neighbors = neighborsOf.get(node.id) ?? [];
+      if (neighbors.length === 0) {
+        depths.set(node.id, 9);
+      } else {
+        const neighborDepths = neighbors
+          .map((nId) => baseDepths.get(nId) ?? depths.get(nId) ?? 1)
+          .filter((d) => d !== undefined);
+        const minNeighborDepth =
+          neighborDepths.length > 0 ? Math.min(...neighborDepths) : 0;
+        depths.set(node.id, Math.min(minNeighborDepth + 1, 8));
+      }
+    }
+  }
+
+  return depths;
+}

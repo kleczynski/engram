@@ -68,6 +68,7 @@ Done gate: `npx tsc --noEmit && npx oxlint .`. Reproduce crawl/layout/auth bugs 
 | Week 2 brief (stale) | `WEEK2_PROMPT.md` (`BUILD_PROMPT.md` is stale — do not follow) |
 | Notion API / crawl / write-back | `docs/NOTION_SDK.md` |
 | Graph viz roadmap + research | `docs/VISUALIZATION.md` (ranked plan in §2; rejected options in §4 — do not relitigate) |
+| Graph craft / feel / UX research | `docs/GRAPH_CRAFT.md` (rendering, camera, motion, depth, layout quality, neuron payoff) |
 | Schema + RLS | `supabase/migrations/001_initial_schema.sql` → `utils/supabase/database.types.ts` |
 | Env names | `.env.local.example` (`.env.local` already exists) |
 | Sync / hash / write-back stubs | `lib/notion/{crawl,sync,hash,client,relations}.ts` |

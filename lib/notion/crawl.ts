@@ -38,6 +38,12 @@ export type CrawlResult = {
   requestCount: number;
 };
 
+export type CachedPageInfo = {
+  lastEditedTime: string | null;
+  excerpt: string | null;
+  contentHash?: string | null;
+};
+
 export type CrawlOptions = {
   maxPages?: number;
   maxDepth?: number;
@@ -45,6 +51,8 @@ export type CrawlOptions = {
   deadline?: number;
   /** Top-level page titles to skip without descending (case-insensitive). */
   skipRootTitles?: string[];
+  /** Cached database rows to enable fast incremental skip of unchanged content. */
+  cachedPages?: Map<string, CachedPageInfo>;
 };
 
 type QueueEntry = {
@@ -120,11 +128,20 @@ type BlockCursor = { id: string; container: boolean };
  */
 async function readPageContent(
   page: QueueEntry,
-  options: { deadline?: number },
+  options: { deadline?: number; cachedPages?: Map<string, CachedPageInfo> },
 ): Promise<PageContent> {
   const notion = getNotionClient();
+  const cached = options.cachedPages?.get(page.notionId);
+  const isUnchanged =
+    Boolean(cached &&
+    cached.lastEditedTime &&
+    page.lastEditedTime &&
+    cached.lastEditedTime === page.lastEditedTime &&
+    cached.excerpt !== null &&
+    cached.excerpt !== undefined);
+
   const content: PageContent = {
-    excerpt: "",
+    excerpt: isUnchanged && cached?.excerpt ? cached.excerpt : "",
     lucidUrl: null,
     childPages: [],
     childDatabaseIds: [],
@@ -132,8 +149,8 @@ async function readPageContent(
     requests: 0,
   };
 
-  const excerptParts: string[] = [];
-  let excerptLength = 0;
+  const excerptParts: string[] = isUnchanged && cached?.excerpt ? [cached.excerpt] : [];
+  let excerptLength = excerptParts.join("\n").length;
   let requests = 0;
   const blockQueue: BlockCursor[] = [{ id: page.notionId, container: true }];
 
@@ -185,7 +202,7 @@ async function readPageContent(
           continue;
         }
 
-        if (excerptLength < EXCERPT_LIMIT) {
+        if (excerptLength < EXCERPT_LIMIT && !isUnchanged) {
           const text = blockRichText(block)
             .map((item) => item.plain_text)
             .join("");
@@ -202,7 +219,7 @@ async function readPageContent(
 
         if (block.has_children && !PAGE_LIKE_BLOCKS.has(block.type)) {
           const container = PAGE_CONTAINER_BLOCKS.has(block.type);
-          if (container || excerptLength < EXCERPT_LIMIT) {
+          if (container || (excerptLength < EXCERPT_LIMIT && !isUnchanged)) {
             blockQueue.push({ id: block.id, container });
           }
         }
@@ -212,7 +229,9 @@ async function readPageContent(
     } while (cursor && requests < BLOCK_REQUESTS_PER_PAGE);
   }
 
-  content.excerpt = excerptParts.join("\n").slice(0, EXCERPT_LIMIT);
+  content.excerpt = isUnchanged && cached?.excerpt
+    ? cached.excerpt
+    : excerptParts.join("\n").slice(0, EXCERPT_LIMIT);
   content.requests = requests;
   return content;
 }
@@ -433,7 +452,10 @@ export async function crawlSubtree(
             warnings: [],
             requests: 0,
           }
-        : await readPageContent(entry, { deadline: options.deadline });
+        : await readPageContent(entry, {
+            deadline: options.deadline,
+            cachedPages: options.cachedPages,
+          });
 
     warnings.push(...content.warnings);
     requestCount += content.requests;

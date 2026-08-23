@@ -6,6 +6,9 @@ import type {
   GraphEdge,
   GraphNode,
   GraphPayload,
+  NodeKind,
+  NodeSource,
+  NodeStatus,
 } from "@/lib/graph/types";
 import { observabilityCluster } from "@/lib/graph/weights";
 import { createClient } from "@/utils/supabase/server";
@@ -27,7 +30,7 @@ export async function GET() {
     supabase
       .from("pages")
       .select(
-        "id, notion_id, title, parent_notion_id, hub_score, notion_url, lucid_url, last_edited_time, last_synced_at, depth",
+        "id, notion_id, title, kind, source, body, excerpt, status, parent_notion_id, hub_score, notion_url, lucid_url, last_edited_time, last_synced_at, depth",
       )
       .order("title"),
     supabase
@@ -110,6 +113,11 @@ export async function GET() {
     id: page.id,
     notionId: page.notion_id,
     title: page.title,
+    kind: (page.kind ?? "notion_page") as NodeKind,
+    source: (page.source ?? "notion") as NodeSource,
+    body: page.body ?? null,
+    excerpt: page.excerpt ?? null,
+    status: (page.status ?? null) as NodeStatus,
     depth: page.depth ?? resolveDepth(page.id),
     parentId: parentOf.get(page.id) ?? null,
     notionUrl: page.notion_url,

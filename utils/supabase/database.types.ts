@@ -7,13 +7,49 @@ export type Json =
   | Json[]
 
 export type Database = {
-  // Allows to automatically instantiate createClient with right options
-  // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
     PostgrestVersion: "14.15"
   }
   public: {
     Tables: {
+      chunks: {
+        Row: {
+          chunk_hash: string
+          created_at: string | null
+          embedding: string | null
+          id: string
+          ordinal: number
+          page_id: string
+          text: string
+        }
+        Insert: {
+          chunk_hash: string
+          created_at?: string | null
+          embedding?: string | null
+          id?: string
+          ordinal: number
+          page_id: string
+          text: string
+        }
+        Update: {
+          chunk_hash?: string
+          created_at?: string | null
+          embedding?: string | null
+          id?: string
+          ordinal?: number
+          page_id?: string
+          text?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "chunks_page_id_fkey"
+            columns: ["page_id"]
+            isOneToOne: false
+            referencedRelation: "pages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       edges: {
         Row: {
           confidence: number | null
@@ -54,32 +90,6 @@ export type Database = {
             foreignKeyName: "edges_target_page_id_fkey"
             columns: ["target_page_id"]
             isOneToOne: false
-            referencedRelation: "pages"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      embeddings: {
-        Row: {
-          embedding: string | null
-          page_id: string
-          updated_at: string | null
-        }
-        Insert: {
-          embedding?: string | null
-          page_id: string
-          updated_at?: string | null
-        }
-        Update: {
-          embedding?: string | null
-          page_id?: string
-          updated_at?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "embeddings_page_id_fkey"
-            columns: ["page_id"]
-            isOneToOne: true
             referencedRelation: "pages"
             referencedColumns: ["id"]
           },
@@ -136,6 +146,7 @@ export type Database = {
           content_hash: string | null
           created_at: string | null
           depth: number | null
+          excerpt: string | null
           hub_score: number | null
           id: string
           kind: string
@@ -156,6 +167,7 @@ export type Database = {
           content_hash?: string | null
           created_at?: string | null
           depth?: number | null
+          excerpt?: string | null
           hub_score?: number | null
           id?: string
           kind?: string
@@ -176,6 +188,7 @@ export type Database = {
           content_hash?: string | null
           created_at?: string | null
           depth?: number | null
+          excerpt?: string | null
           hub_score?: number | null
           id?: string
           kind?: string
@@ -192,6 +205,63 @@ export type Database = {
           title?: string
         }
         Relationships: []
+      }
+      proposals: {
+        Row: {
+          confidence: number | null
+          created_at: string | null
+          id: string
+          owner_id: string | null
+          payload: Json | null
+          reasoning: string | null
+          source_agent: string
+          source_page_id: string | null
+          status: string
+          target_page_id: string | null
+          type: string
+        }
+        Insert: {
+          confidence?: number | null
+          created_at?: string | null
+          id?: string
+          owner_id?: string | null
+          payload?: Json | null
+          reasoning?: string | null
+          source_agent: string
+          source_page_id?: string | null
+          status?: string
+          target_page_id?: string | null
+          type: string
+        }
+        Update: {
+          confidence?: number | null
+          created_at?: string | null
+          id?: string
+          owner_id?: string | null
+          payload?: Json | null
+          reasoning?: string | null
+          source_agent?: string
+          source_page_id?: string | null
+          status?: string
+          target_page_id?: string | null
+          type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "proposals_source_page_id_fkey"
+            columns: ["source_page_id"]
+            isOneToOne: false
+            referencedRelation: "pages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "proposals_target_page_id_fkey"
+            columns: ["target_page_id"]
+            isOneToOne: false
+            referencedRelation: "pages"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       rejected_links: {
         Row: {
@@ -252,7 +322,20 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      match_unlinked_page_neighbors: {
+        Args: {
+          target_page_id: string
+          match_count?: number
+          similarity_threshold?: number
+        }
+        Returns: {
+          excerpt: string | null
+          kind: string
+          page_id: string
+          similarity: number
+          title: string
+        }[]
+      }
     }
     Enums: {
       [_ in never]: never
@@ -345,43 +428,3 @@ export type TablesUpdate<
       ? U
       : never
     : never
-
-export type Enums<
-  DefaultSchemaEnumNameOrOptions extends
-    | keyof DefaultSchema["Enums"]
-    | { schema: keyof DatabaseWithoutInternals },
-  EnumName extends DefaultSchemaEnumNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals
-  }
-    ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
-    : never = never,
-> = DefaultSchemaEnumNameOrOptions extends {
-  schema: keyof DatabaseWithoutInternals
-}
-  ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"][EnumName]
-  : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema["Enums"]
-    ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
-    : never
-
-export type CompositeTypes<
-  PublicCompositeTypeNameOrOptions extends
-    | keyof DefaultSchema["CompositeTypes"]
-    | { schema: keyof DatabaseWithoutInternals },
-  CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals
-  }
-    ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
-    : never = never,
-> = PublicCompositeTypeNameOrOptions extends {
-  schema: keyof DatabaseWithoutInternals
-}
-  ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"][CompositeTypeName]
-  : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema["CompositeTypes"]
-    ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
-    : never
-
-export const Constants = {
-  public: {
-    Enums: {},
-  },
-} as const
