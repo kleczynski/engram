@@ -7,6 +7,35 @@ export const NODE_COLOR = {
   selected: "#f1f5f9",
 } as const;
 
+/**
+ * 7 distinct categorical hues + 1 neutral for "other" (Healey 1996, VISUALIZATION.md §5.3).
+ * Hue carries category only, never magnitude.
+ */
+export const COMMUNITY_COLORS = [
+  "#a78bfa", // 0: violet
+  "#34d399", // 1: emerald
+  "#f472b6", // 2: pink
+  "#60a5fa", // 3: blue
+  "#fb923c", // 4: orange
+  "#2dd4bf", // 5: teal
+  "#c084fc", // 6: purple
+  "#94a3b8", // 7: neutral / other
+] as const;
+
+export function nodeColor(
+  node: { depth: number; observability?: boolean; community?: number },
+  selected = false,
+): string {
+  if (selected) return NODE_COLOR.selected;
+  if (node.depth === 0) return NODE_COLOR.root;
+  if (node.observability) return NODE_COLOR.observability;
+  if (typeof node.community === "number" && node.community >= 0) {
+    const idx = Math.min(node.community, COMMUNITY_COLORS.length - 1);
+    return COMMUNITY_COLORS[idx];
+  }
+  return NODE_COLOR.page;
+}
+
 export const EDGE_COLOR = {
   hierarchy: [0.31, 0.27, 0.62] as const,
   relation: [0.13, 0.55, 0.62] as const,

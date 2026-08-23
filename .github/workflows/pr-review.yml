@@ -46,7 +46,7 @@ jobs:
               '{
                 model: "claude-haiku-4-5-20251001",
                 max_tokens: 2048,
-                system: "You are a senior engineer reviewing a PR on Engram, a Next.js 15 / React 19 / Three.js knowledge graph app.\nStack constraints: no shadcn, no multi-user, no in-app capture, helpers at @/utils/supabase/ not @/lib/supabase/,\nmiddleware.ts must not be renamed, Next.js version is 15.5.23 not 16.x.\nReview the diff for: correctness, security (no secrets, no SQL injection, no XSS), stack constraint violations,\nand anything that would be hard to revert. Be concise. Flag blockers first, then suggestions.",
+                system: "You are a senior engineer reviewing a PR on Engram, a Next.js 15 / React 19 / Three.js knowledge graph app.\nStack constraints: no shadcn, no multi-user, no webhooks, no LLM at runtime (embeddings are the only model call), helpers at @/utils/supabase/ not @/lib/supabase/,\nmiddleware.ts must not be renamed, Next.js version is 15.5.23 not 16.x.\nReview the diff for: correctness, security (no secrets, no SQL injection, no XSS), stack constraint violations,\nand anything that would be hard to revert. Be concise. Flag blockers first, then suggestions.",
                 messages: [{role: "user", content: ("Review this PR diff:\n\n" + $diff)}]
               }')")
 

@@ -10,8 +10,9 @@ import {
   type MeshStandardMaterial,
 } from "three";
 
-import { NODE_COLOR, phaseFor } from "@/components/graph/theme";
+import { nodeColor, phaseFor } from "@/components/graph/theme";
 import type { GraphNode } from "@/lib/graph/types";
+import { computeRecency, pulseSpeedForRecency } from "@/lib/graph/weights";
 
 // Shared across every neuron so the scene allocates two geometries, not two per node.
 const CORE_GEOMETRY = new SphereGeometry(1, 24, 24);
@@ -46,17 +47,21 @@ export function NeuronNode({
   const halo = useRef<Mesh>(null);
   const phase = useMemo(() => phaseFor(node.id), [node.id]);
 
-  const color = selected
-    ? NODE_COLOR.selected
-    : node.depth === 0
-      ? NODE_COLOR.root
-      : node.observability
-        ? NODE_COLOR.observability
-        : NODE_COLOR.page;
+  const color = nodeColor(node, selected);
 
-  // Deeper pages fire slower, hubs brighter — reads as signal strength.
-  const speed = 1.9 - Math.min(node.depth, 4) * 0.18;
-  const baseGlow = dimmed ? 0.12 : active ? 1.5 : 0.75;
+  const recency = useMemo(
+    () => computeRecency(node.lastEditedTime),
+    [node.lastEditedTime],
+  );
+
+  const speed = useMemo(() => pulseSpeedForRecency(recency), [recency]);
+
+  // Recency drives emissive intensity (freshly edited = brighter, stale = subdued)
+  const baseGlow = dimmed
+    ? 0.1 + 0.05 * recency
+    : active
+      ? 1.2 + 0.4 * recency
+      : 0.45 + 0.65 * recency;
 
   useFrame(({ clock }) => {
     const pulse = 0.5 + 0.5 * Math.sin(clock.getElapsedTime() * speed + phase);
@@ -65,14 +70,16 @@ export function NeuronNode({
       | MeshStandardMaterial
       | undefined;
     if (coreMaterial) {
-      coreMaterial.emissiveIntensity = baseGlow + pulse * (dimmed ? 0.1 : 0.9);
+      coreMaterial.emissiveIntensity =
+        baseGlow + pulse * (dimmed ? 0.08 : 0.5 + 0.4 * recency);
     }
 
     if (halo.current) {
-      halo.current.scale.setScalar(1 + pulse * 0.28);
+      halo.current.scale.setScalar(radius * 2.4 * (1 + pulse * 0.28));
       const haloMaterial = halo.current.material as MeshBasicMaterial;
       haloMaterial.opacity =
-        (dimmed ? 0.03 : active ? 0.2 : 0.11) + pulse * (dimmed ? 0.01 : 0.09);
+        (dimmed ? 0.03 : active ? 0.2 : 0.08 + 0.08 * recency) +
+        pulse * (dimmed ? 0.01 : 0.06 + 0.04 * recency);
     }
   });
 

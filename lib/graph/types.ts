@@ -11,6 +11,7 @@ export type GraphNode = {
   hubScore: number;
   edgeCount: number;
   childCount: number;
+  community?: number;
   lastEditedTime: string | null;
   observability: boolean;
 };

@@ -46,3 +46,8 @@ next-env.d.ts
 
 # supabase cli scratch
 supabase/.temp/
+
+# database snapshots + build baselines — may contain workspace content,
+# never commit (public repo)
+supabase/snapshot_*.json
+supabase/baseline_*.json

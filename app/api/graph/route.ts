@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { detectCommunities } from "@/lib/graph/communities";
 import type {
   EdgeType,
   GraphEdge,
@@ -26,7 +27,7 @@ export async function GET() {
     supabase
       .from("pages")
       .select(
-        "id, notion_id, title, parent_notion_id, hub_score, notion_url, lucid_url, last_edited_time, last_synced_at",
+        "id, notion_id, title, parent_notion_id, hub_score, notion_url, lucid_url, last_edited_time, last_synced_at, depth",
       )
       .order("title"),
     supabase
@@ -100,17 +101,23 @@ export async function GET() {
     })),
   );
 
+  const communities = detectCommunities(
+    pages.map((page) => page.id),
+    edges.map((edge) => ({ source: edge.source, target: edge.target })),
+  );
+
   const nodes: GraphNode[] = pages.map((page) => ({
     id: page.id,
     notionId: page.notion_id,
     title: page.title,
-    depth: resolveDepth(page.id),
+    depth: page.depth ?? resolveDepth(page.id),
     parentId: parentOf.get(page.id) ?? null,
     notionUrl: page.notion_url,
     lucidUrl: page.lucid_url,
     hubScore: page.hub_score ?? 1,
     edgeCount: degree.get(page.id) ?? 0,
     childCount: hierarchyChildren.get(page.id) ?? 0,
+    community: communities.get(page.id) ?? 7,
     lastEditedTime: page.last_edited_time,
     observability: cluster.has(page.id),
   }));

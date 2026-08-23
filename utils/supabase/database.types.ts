@@ -16,6 +16,7 @@ export type Database = {
     Tables: {
       edges: {
         Row: {
+          confidence: number | null
           created_at: string | null
           edge_type: string
           id: string
@@ -24,6 +25,7 @@ export type Database = {
           target_page_id: string | null
         }
         Insert: {
+          confidence?: number | null
           created_at?: string | null
           edge_type: string
           id?: string
@@ -32,6 +34,7 @@ export type Database = {
           target_page_id?: string | null
         }
         Update: {
+          confidence?: number | null
           created_at?: string | null
           edge_type?: string
           id?: string
@@ -129,10 +132,13 @@ export type Database = {
       }
       pages: {
         Row: {
+          body: string | null
           content_hash: string | null
           created_at: string | null
+          depth: number | null
           hub_score: number | null
           id: string
+          kind: string
           last_edited_time: string | null
           last_synced_at: string | null
           lucid_url: string | null
@@ -141,13 +147,18 @@ export type Database = {
           owner_id: string | null
           parent_notion_id: string | null
           relation_hash: string | null
+          source: string
+          status: string | null
           title: string
         }
         Insert: {
+          body?: string | null
           content_hash?: string | null
           created_at?: string | null
+          depth?: number | null
           hub_score?: number | null
           id?: string
+          kind?: string
           last_edited_time?: string | null
           last_synced_at?: string | null
           lucid_url?: string | null
@@ -156,13 +167,18 @@ export type Database = {
           owner_id?: string | null
           parent_notion_id?: string | null
           relation_hash?: string | null
+          source?: string
+          status?: string | null
           title: string
         }
         Update: {
+          body?: string | null
           content_hash?: string | null
           created_at?: string | null
+          depth?: number | null
           hub_score?: number | null
           id?: string
+          kind?: string
           last_edited_time?: string | null
           last_synced_at?: string | null
           lucid_url?: string | null
@@ -171,6 +187,8 @@ export type Database = {
           owner_id?: string | null
           parent_notion_id?: string | null
           relation_hash?: string | null
+          source?: string
+          status?: string | null
           title?: string
         }
         Relationships: []

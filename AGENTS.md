@@ -1,6 +1,6 @@
 # AGENTS.md — Engram
 
-Engram crawls a Notion subtree, diffs it into Supabase, and renders pages as pulsing neurons in Three.js. Single-user; Notion is the content source of truth. Week 1 is shipped; Week 2 (embeddings, AI links, write-back) is not — do not start it unless asked.
+Engram crawls a Notion subtree, diffs it into Supabase, and renders pages as pulsing neurons in Three.js. Single-user; Notion is the content source of truth for Notion-sourced pages; Engram owns notes, questions and investigations. Week 1 is shipped; Week 2 (embeddings, AI links, write-back) is not — do not start it unless asked.
 
 **Live:** https://engram-ten-alpha.vercel.app · Vercel `iclevers-projects/engram` · Supabase `skjnmileqyxrnjvxipwm` (eu-west-1) · Notion integration **synapsvault** · crawl root `Project → AI Engineering` (`32523a98-e714-8062-a3a3-cc2f89c39547`) · GitHub `kleczynski/engram` (public, branch: main).
 
@@ -33,7 +33,7 @@ Done gate: `npx tsc --noEmit && npx oxlint .`. Reproduce crawl/layout/auth bugs 
 
 ## Invariants (scar tissue)
 
-- No shadcn, in-app capture, webhooks, or multi-user. Work in this repo only.
+- No shadcn, webhooks, or multi-user. In-app capture is in scope (short notes only). No LLM at runtime; embeddings are the only model call. Work in this repo only.
 - `.gitignore` is `.env*` with `!.env.local.example`. `lib/env.ts` rejects empty / `...`-suffix / `replace_me` values. Client `NEXT_PUBLIC_*` must appear as **literals** (bundler inlining) — never `requireEnv` in client code. Helpers use `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, not ANON.
 - Writes: `createAdminClient()` (service role) on the server only. RLS is authenticated SELECT; anon gets nothing. `SUPABASE_ACCESS_TOKEN` (`sbp_…`) is an **account-level** Management API token — local ops only, never Vercel.
 - `next.config.ts` sets `outputFileTracingRoot: process.cwd()` so a parent lockfile does not win tracing root.
@@ -64,7 +64,8 @@ Done gate: `npx tsc --noEmit && npx oxlint .`. Reproduce crawl/layout/auth bugs 
 
 | Domain | Path |
 | --- | --- |
-| Week 2 brief | `WEEK2_PROMPT.md` (`BUILD_PROMPT.md` is stale — do not follow) |
+| Vision & product decisions | `docs/VISION.md` (supersedes `WEEK2_PROMPT.md` and `BUILD_PROMPT.md`) |
+| Week 2 brief (stale) | `WEEK2_PROMPT.md` (`BUILD_PROMPT.md` is stale — do not follow) |
 | Notion API / crawl / write-back | `docs/NOTION_SDK.md` |
 | Graph viz roadmap + research | `docs/VISUALIZATION.md` (ranked plan in §2; rejected options in §4 — do not relitigate) |
 | Schema + RLS | `supabase/migrations/001_initial_schema.sql` → `utils/supabase/database.types.ts` |
@@ -122,9 +123,8 @@ Grilled and confirmed. Do not skip steps or reorder.
    - Share all with **synapsvault** (Content access or `⋯ → Connections`). A parent share inherits down.
 3. **Crawl expansion** — add `NOTION_ENGRAM_ROOT_PAGE_ID` env var (Engram page id). Update `lib/notion/crawl.ts` to accept multiple root IDs (array). Add `NOTION_SKIP_ROOT_TITLES=Archive` blocklist — check top-level page title against it before descending. Do **not** change `NOTION_OBSERVABILITY_ROOT_PAGE_ID`. Long-term goal: crawl full workspace minus blocklist.
 4. **Daily Cron** — add to `vercel.json`: `{ "crons": [{ "path": "/api/sync", "schedule": "0 6 * * *" }] }`. Route already checks `CRON_SECRET`; add it to Vercel env.
-5. **Read-only graph for testers** — remove auth gate from `/graph` GET (visualization only); keep sync gated. Testers see the graph without a session. Passkey enrollment later promotes them to a real user.
-6. **Sync + verify** — trigger sync, confirm Engram neuron appears in production graph.
+5. **Sync + verify** — trigger sync, confirm Engram neuron appears in production graph.
 
-**Explicitly not in this phase:** Week 2 AI, live status badges, in-app capture, webhooks, multi-user RLS, vision grilling (→ Session C).
+**Explicitly not in this phase:** Week 2 AI, live status badges, webhooks, multi-user RLS, vision grilling (→ Session C).
 
 **Visualization research** — a dedicated agent session will research state-of-the-art knowledge graph visualization. Scope: UX inspiration (Obsidian, Roam, Logseq) + algorithms (semantic clustering, hierarchical bundling) + Three.js/R3F feasibility. Problem framing: meaning (which nodes matter) + semantic connections (distant-node links). Constraint: keep Three.js/R3F + 3D primary; layout algorithm and shaders are on the table.

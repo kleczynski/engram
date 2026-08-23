@@ -1,5 +1,9 @@
 import type { SyncSummary } from "@/lib/graph/types";
-import { descendantCounts, hubScore } from "@/lib/graph/weights";
+import {
+  calculateDepths,
+  descendantCounts,
+  hubScore,
+} from "@/lib/graph/weights";
 import { getRootPageIds, getSkipRootTitles } from "@/lib/notion/client";
 import { crawlSubtrees } from "@/lib/notion/crawl";
 import { contentHash, relationHash } from "@/lib/notion/hash";
@@ -53,6 +57,12 @@ export async function syncNotionSubtree(
       parentId: page.parentNotionId,
     })),
   );
+  const depths = calculateDepths(
+    crawl.pages.map((page) => ({
+      id: page.notionId,
+      parentId: page.parentNotionId,
+    })),
+  );
 
   const syncedAt = new Date().toISOString();
   let pagesAdded = 0;
@@ -84,6 +94,7 @@ export async function syncNotionSubtree(
       notion_url: page.notionUrl,
       lucid_url: page.lucidUrl,
       hub_score: hubScore(descendants.get(page.notionId) ?? 0),
+      depth: depths.get(page.notionId) ?? 0,
       last_edited_time: page.lastEditedTime,
       last_synced_at: syncedAt,
     };
@@ -100,7 +111,7 @@ export async function syncNotionSubtree(
   // Re-read so newly inserted rows get their generated ids.
   const { data: idRows, error: idError } = await supabase
     .from("pages")
-    .select("id, notion_id");
+    .select("id, notion_id, source");
 
   if (idError) {
     throw new Error(`Could not resolve page ids: ${idError.message}`);
@@ -181,6 +192,7 @@ export async function syncNotionSubtree(
   } else {
     const crawledIds = new Set(crawl.pages.map((page) => page.notionId));
     const vanished = (idRows ?? [])
+      .filter((row) => row.source === "notion" || !row.source)
       .map((row) => row.notion_id)
       .filter((notionId) => !crawledIds.has(notionId));
 
@@ -188,6 +200,7 @@ export async function syncNotionSubtree(
       const { error } = await supabase
         .from("pages")
         .delete()
+        .eq("source", "notion")
         .in("notion_id", batch);
 
       if (error) {
